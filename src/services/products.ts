@@ -37,7 +37,7 @@ export function updateBrand(id: string, payload: Partial<{ name: string; is_acti
 }
 
 export function fetchProducts(
-  params: { search?: string; category?: string; brand?: string; is_active?: string; page?: number } = {},
+  params: { search?: string; category?: string; brand?: string; is_active?: string; page?: number; page_size?: number } = {},
   signal?: AbortSignal,
 ) {
   return apiFetch<PaginatedResponse<Product>>(`/products/${buildQuery(params)}`, { signal });
@@ -85,4 +85,11 @@ export function updateVariant(
   }>,
 ) {
   return apiFetch<ProductVariant>(`/variants/${id}/`, { method: "PATCH", body: payload });
+}
+
+export function fetchVariants(
+  params: { search?: string; barcode?: string; product?: string; is_active?: string; page?: number } = {},
+  signal?: AbortSignal,
+): Promise<PaginatedResponse<ProductVariant>> {
+  return apiFetch<PaginatedResponse<ProductVariant>>(`/variants/${buildQuery(params)}`, { signal });
 }

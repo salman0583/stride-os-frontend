@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../app/App";
+import * as featureFlags from "../config/features";
 import { ApiError } from "../services/http";
 import { OWNER, renderApp, STAFF } from "../test/renderWithAuth";
 
@@ -197,5 +198,74 @@ describe("Purchases workflows", () => {
     auth.fetchCurrentUser.mockResolvedValue(STAFF);
     renderApp(<App />, "/purchases");
     expect(await screen.findByText("You don't have access to this page")).toBeInTheDocument();
+  });
+
+  it("hides barcode scanner UI on Purchase Receiving by default while preserving manual receiving", async () => {
+    purchases.fetchPurchase.mockResolvedValue(SAMPLE_PURCHASE);
+
+    renderApp(<App />, "/purchases/po-1/receive");
+    const qtyInput = await screen.findByLabelText("Receive quantity for WL-CS-8-BLK");
+    expect(qtyInput).toHaveValue(8);
+    expect(screen.queryByLabelText("Scan box barcode (EAN-13 / UPC-A)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Match Barcode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset Qtys to 0" })).not.toBeInTheDocument();
+  });
+
+  it("scans mapped barcode on purchase receiving and flags off-PO or unknown barcodes", async () => {
+    vi.spyOn(featureFlags, "isBarcodeScannerEnabled").mockReturnValue(true);
+    const user = userEvent.setup();
+    const PO_WITH_BARCODE = {
+      ...SAMPLE_PURCHASE,
+      items: [{ ...SAMPLE_PURCHASE.items[0], barcode: "8901234567890" }],
+    };
+    purchases.fetchPurchase.mockResolvedValue(PO_WITH_BARCODE);
+
+    renderApp(<App />, "/purchases/po-1/receive");
+    const qtyInput = await screen.findByLabelText("Receive quantity for WL-CS-8-BLK");
+    await user.click(screen.getByRole("button", { name: "Reset Qtys to 0" }));
+    expect(qtyInput).toHaveValue(0);
+
+    const scanInput = screen.getByLabelText("Scan box barcode (EAN-13 / UPC-A)");
+    await user.type(scanInput, "8901234567890{Enter}");
+    expect(qtyInput).toHaveValue(1);
+    expect(await screen.findByText(/Receive Now: 1 \/ 8 pending/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Confirm Stock Receipt" })).not.toBeInTheDocument();
+
+    // Unknown barcode
+    products.fetchVariants.mockResolvedValueOnce({ count: 0, next: null, previous: null, results: [] });
+    await user.type(scanInput, "9999999999999{Enter}");
+    expect(await screen.findByText(/not registered to any product variant yet/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Associate Barcode" })).toBeInTheDocument();
+
+    // Barcode belonging to another registered variant not on this PO
+    products.fetchVariants.mockResolvedValueOnce({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [
+        {
+          id: "v-other",
+          product: "p2",
+          product_name: "Trail Boot",
+          brand_name: "Woodland",
+          sku: "WL-TB-9-BRN",
+          size: "9",
+          colour: "Brown",
+          default_price: "3499.00",
+          mrp: null,
+          barcode: "012345678905",
+          is_active: true,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+    });
+    await user.type(scanInput, "012345678905{Enter}");
+    expect(await screen.findByText(/which is not on this purchase/)).toBeInTheDocument();
+
+    // Clicking Match Barcode while input is empty focuses input and shows guidance
+    await user.click(screen.getByRole("button", { name: "Match Barcode" }));
+    expect(scanInput).toHaveFocus();
+    expect(await screen.findByText(/Scanner input focused/)).toBeInTheDocument();
   });
 });

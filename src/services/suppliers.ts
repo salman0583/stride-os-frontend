@@ -12,13 +12,14 @@ export interface SupplierInput {
 }
 
 export function fetchSuppliers(
-  params: { search?: string; is_active?: string; page?: number } = {},
+  params: { search?: string; is_active?: string; page?: number; page_size?: number } = {},
   signal?: AbortSignal,
 ): Promise<PaginatedResponse<Supplier>> {
   const q = new URLSearchParams();
   if (params.search) q.set("search", params.search);
   if (params.is_active) q.set("is_active", params.is_active);
   if (params.page && params.page > 1) q.set("page", String(params.page));
+  if (params.page_size) q.set("page_size", String(params.page_size));
   const suffix = q.toString() ? `?${q.toString()}` : "";
   return apiFetch<PaginatedResponse<Supplier>>(`/suppliers/${suffix}`, { signal });
 }

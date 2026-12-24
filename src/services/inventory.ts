@@ -16,6 +16,7 @@ function makeIdempotencyKey(): string {
 export function fetchStockBalances(
   params: {
     search?: string;
+    barcode?: string;
     product?: string;
     category?: string;
     brand?: string;

@@ -107,4 +107,53 @@ describe("ProductsPage", () => {
     expect(screen.queryByRole("button", { name: "Add Product" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Variant" })).not.toBeInTheDocument();
   });
+
+  it("lets owner save and view a manufacturer barcode on a variant", async () => {
+    auth.fetchCurrentUser.mockResolvedValue(OWNER);
+    products.fetchProducts.mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [
+        {
+          ...PRODUCT,
+          variants: [{ ...PRODUCT.variants[0], barcode: "8901234567890" }],
+        },
+      ],
+    });
+    products.createVariant.mockResolvedValue({
+      id: "v2",
+      product: "p1",
+      product_name: "Nitro Runner",
+      brand_name: "Campus",
+      sku: "CAM-NR01-9-BLK",
+      size: "9",
+      colour: "Black",
+      default_price: "1499.00",
+      mrp: null,
+      barcode: "012345678905",
+      is_active: true,
+      created_at: "",
+      updated_at: "",
+    });
+
+    renderApp(<App />, "/products");
+    expect((await screen.findAllByText("Barcode: 8901234567890")).length).toBeGreaterThanOrEqual(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Variant" }));
+    await userEvent.type(screen.getByLabelText(/^SKU/), "CAM-NR01-9-BLK");
+    await userEvent.type(screen.getByLabelText(/^Size/), "9");
+    await userEvent.type(screen.getByLabelText(/^Colour/), "Black");
+    await userEvent.type(screen.getByLabelText(/Selling price/), "1499.00");
+    await userEvent.type(screen.getByLabelText(/Manufacturer barcode/), "012345678905");
+    await userEvent.click(screen.getByRole("button", { name: "Save variant" }));
+
+    expect(await screen.findByText("Variant 'CAM-NR01-9-BLK' added.")).toBeInTheDocument();
+    expect(products.createVariant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sku: "CAM-NR01-9-BLK",
+        barcode: "012345678905",
+      }),
+    );
+  });
 });

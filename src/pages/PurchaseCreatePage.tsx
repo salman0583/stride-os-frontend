@@ -316,10 +316,32 @@ function PurchaseForm({
   );
 }
 
+async function collectAllPages<T>(
+  fetchPage: (page: number) => Promise<{ results: T[]; next: string | null }>,
+): Promise<T[]> {
+  const all: T[] = [];
+  let page = 1;
+  while (page <= 20) {
+    const res = await fetchPage(page);
+    all.push(...res.results);
+    if (!res.next) break;
+    page += 1;
+  }
+  return all;
+}
+
 export function PurchaseCreatePage() {
   const { id } = useParams();
-  const productsLoader = useCallback((signal: AbortSignal) => fetchProducts({ is_active: "true" }, signal), []);
-  const suppliersLoader = useCallback((signal: AbortSignal) => fetchSuppliers({ is_active: "true" }, signal), []);
+  const productsLoader = useCallback(
+    (signal: AbortSignal) =>
+      collectAllPages((page) => fetchProducts({ is_active: "true", page, page_size: 100 }, signal)),
+    [],
+  );
+  const suppliersLoader = useCallback(
+    (signal: AbortSignal) =>
+      collectAllPages((page) => fetchSuppliers({ is_active: "true", page, page_size: 100 }, signal)),
+    [],
+  );
   const purchaseLoader = useCallback(
     (signal: AbortSignal) => (id ? fetchPurchase(id, signal) : Promise.resolve(null)),
     [id],
@@ -343,8 +365,8 @@ export function PurchaseCreatePage() {
         subtitle="Freight and discounts are proportionally allocated across lines into landed unit cost."
       />
       <PurchaseForm
-        products={products.data.results}
-        suppliers={suppliers.data.results}
+        products={products.data}
+        suppliers={suppliers.data}
         existing={existing.data ?? undefined}
       />
     </div>

@@ -3,19 +3,23 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../app/App";
+import * as featureFlags from "../config/features";
 import { ApiError } from "../services/http";
 import { OWNER, renderApp, STAFF } from "../test/renderWithAuth";
 
 vi.mock("../services/auth");
 vi.mock("../services/inventory");
+vi.mock("../services/products");
 vi.mock("../services/sales");
 
 import * as authService from "../services/auth";
 import * as inventoryService from "../services/inventory";
+import * as productService from "../services/products";
 import * as salesService from "../services/sales";
 
 const auth = vi.mocked(authService);
 const inventory = vi.mocked(inventoryService);
+const products = vi.mocked(productService);
 const sales = vi.mocked(salesService);
 
 const BALANCE = {
@@ -218,5 +222,116 @@ describe("QuickSalesPage workflows", () => {
 
     renderApp(<App />, "/quick-sales");
     expect(await screen.findByText("Could not load variants")).toBeInTheDocument();
+  });
+
+  it("hides barcode scanner UI by default on Counter POS while preserving manual selection", async () => {
+    auth.fetchCurrentUser.mockResolvedValue(OWNER);
+    renderApp(<App />, "/quick-sales");
+
+    expect(await screen.findByText("MET-PEN-8")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Scan manufacturer barcode")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lookup Barcode" })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search model, brand, SKU, colour, or size…")).toBeInTheDocument();
+  });
+
+  it("scans mapped barcode repeatedly up to stock ceiling", async () => {
+    vi.spyOn(featureFlags, "isBarcodeScannerEnabled").mockReturnValue(true);
+    const user = userEvent.setup();
+    auth.fetchCurrentUser.mockResolvedValue(STAFF);
+    const limitedBalance = { ...BALANCE, barcode: "8901234567890", qty_on_hand: 2 };
+    inventory.fetchStockBalances.mockImplementation(async (params) => ({
+      count: 1,
+      next: null,
+      previous: null,
+      results: params?.barcode === "8901234567890" ? [limitedBalance] : [limitedBalance],
+    }));
+
+    renderApp(<App />, "/quick-sales");
+    const scanInput = await screen.findByLabelText("Scan manufacturer barcode");
+
+    await user.type(scanInput, "8901234567890{Enter}");
+    expect(await screen.findByText(/Cart qty 1/)).toBeInTheDocument();
+    expect(scanInput).toHaveValue("");
+
+    await user.type(scanInput, "8901234567890{Enter}");
+    expect(await screen.findByText(/Cart qty 2/)).toBeInTheDocument();
+
+    await user.type(scanInput, "8901234567890{Enter}");
+    expect(await screen.findByText(/already at max available stock \(2 pairs\)/)).toBeInTheDocument();
+  });
+
+  it("shows unknown barcode message to staff without offering variant linking", async () => {
+    vi.spyOn(featureFlags, "isBarcodeScannerEnabled").mockReturnValue(true);
+    const user = userEvent.setup();
+    auth.fetchCurrentUser.mockResolvedValue(STAFF);
+    inventory.fetchStockBalances.mockImplementation(async (params) => ({
+      count: params?.barcode ? 0 : 1,
+      next: null,
+      previous: null,
+      results: params?.barcode ? [] : [BALANCE],
+    }));
+    products.fetchVariants.mockResolvedValue({ count: 0, next: null, previous: null, results: [] });
+
+    renderApp(<App />, "/quick-sales");
+    const staffScan = await screen.findByLabelText("Scan manufacturer barcode");
+    await user.type(staffScan, "012345678905{Enter}");
+    expect(await screen.findByText(/Barcode "012345678905" is unknown/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Associate Barcode" })).not.toBeInTheDocument();
+  });
+
+  it("lets owner associate an unknown barcode to an existing registered variant", async () => {
+    vi.spyOn(featureFlags, "isBarcodeScannerEnabled").mockReturnValue(true);
+    const user = userEvent.setup();
+    auth.fetchCurrentUser.mockResolvedValue(OWNER);
+    inventory.fetchStockBalances.mockImplementation(async (params) => ({
+      count: params?.barcode ? 0 : 1,
+      next: null,
+      previous: null,
+      results: params?.barcode ? [] : [BALANCE],
+    }));
+    const variantRecord = {
+      id: "var-8",
+      product: "prod-1",
+      product_name: "Classic Penny",
+      brand_name: "Metro",
+      sku: "MET-PEN-8",
+      size: "8",
+      colour: "Tan",
+      default_price: "2000.00",
+      mrp: null,
+      barcode: "",
+      is_active: true,
+      created_at: "",
+      updated_at: "",
+    };
+    products.fetchVariants.mockImplementation(async (params) => ({
+      count: params?.barcode ? 0 : 1,
+      next: null,
+      previous: null,
+      results: params?.barcode ? [] : [variantRecord],
+    }));
+    products.updateVariant.mockResolvedValue({ ...variantRecord, barcode: "012345678905" });
+
+    renderApp(<App />, "/quick-sales");
+    const ownerScan = await screen.findByLabelText("Scan manufacturer barcode");
+    await user.type(ownerScan, "012345678905{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Associate Barcode" }));
+    await user.click(await screen.findByRole("button", { name: /MET-PEN-8/ }));
+    await user.click(screen.getByRole("button", { name: "Save barcode link" }));
+
+    expect(products.updateVariant).toHaveBeenCalledWith("var-8", { barcode: "012345678905" });
+  });
+
+  it("focuses barcode input and displays guidance when Lookup Barcode is clicked empty", async () => {
+    vi.spyOn(featureFlags, "isBarcodeScannerEnabled").mockReturnValue(true);
+    const user = userEvent.setup();
+    auth.fetchCurrentUser.mockResolvedValue(STAFF);
+
+    renderApp(<App />, "/quick-sales");
+    const scanInput = await screen.findByLabelText("Scan manufacturer barcode");
+    await user.click(screen.getByRole("button", { name: "Lookup Barcode" }));
+
+    expect(scanInput).toHaveFocus();
+    expect(await screen.findByText(/Scanner input focused/)).toBeInTheDocument();
   });
 });

@@ -163,6 +163,7 @@ export interface PurchaseItem {
   brand_name: string;
   variant: string;
   sku: string;
+  barcode?: string;
   size: string;
   colour: string;
   ordered_qty: number;
@@ -180,6 +181,7 @@ export interface PurchaseReceiptItem {
   purchase_item: string;
   variant: string;
   sku: string;
+  barcode?: string;
   size: string;
   colour: string;
   quantity_received: number;
@@ -233,6 +235,7 @@ export interface InventoryBalance {
   brand_id: string;
   brand_name: string;
   sku: string;
+  barcode?: string;
   size: string;
   colour: string;
   default_price: string;
@@ -252,6 +255,7 @@ export interface StockMovement {
   brand_name: string;
   variant: string;
   sku: string;
+  barcode?: string;
   size: string;
   colour: string;
   movement_type: string;
@@ -280,6 +284,7 @@ export interface PendingOpeningVariant {
   brand_name: string;
   category_name: string;
   sku: string;
+  barcode?: string;
   size: string;
   colour: string;
   default_price: string;

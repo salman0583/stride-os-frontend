@@ -81,6 +81,7 @@ export function ProductsPage() {
   const [colour, setColour] = useState("");
   const [defaultPrice, setDefaultPrice] = useState("");
   const [mrp, setMrp] = useState("");
+  const [barcode, setBarcode] = useState("");
 
   const categoriesLoader = useCallback((signal: AbortSignal) => fetchCategories({}, signal), []);
   const brandsLoader = useCallback((signal: AbortSignal) => fetchBrands({}, signal), []);
@@ -126,6 +127,7 @@ export function ProductsPage() {
     setColour(editing?.colour ?? "");
     setDefaultPrice(editing?.default_price ?? "");
     setMrp(editing?.mrp ?? "");
+    setBarcode(editing?.barcode ?? "");
     setFormError(null);
     setFieldErrors({});
     setModal({ kind: "variant", product, editing });
@@ -190,6 +192,7 @@ export function ProductsPage() {
         colour: colour.trim(),
         default_price: defaultPrice.trim(),
         mrp: mrp.trim() ? mrp.trim() : null,
+        barcode: barcode.trim(),
       };
       if (modal.editing) {
         await updateVariant(modal.editing.id, payload);
@@ -543,7 +546,14 @@ export function ProductsPage() {
                             <tbody className={TABLE_BODY_CLASS}>
                               {p.variants.map((v) => (
                                 <tr key={v.id} className={TABLE_ROW_CLASS}>
-                                  <td className="px-2.5 py-1.5 whitespace-nowrap font-mono text-xs font-semibold text-text">{v.sku}</td>
+                                  <td className="px-2.5 py-1.5 whitespace-nowrap font-mono text-xs font-semibold text-text">
+                                    <div>{v.sku}</div>
+                                    {v.barcode && (
+                                      <div className="mt-0.5 text-[11px] font-normal text-muted">
+                                        Barcode: {v.barcode}
+                                      </div>
+                                    )}
+                                  </td>
                                   <td className="px-2.5 py-1.5">
                                     <Badge variant="forest">{v.size}</Badge>
                                   </td>
@@ -600,7 +610,14 @@ export function ProductsPage() {
                             <div key={v.id} className="rounded-lg border border-line bg-paper/60 p-3">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <div className="font-mono text-xs font-semibold text-text">{v.sku}</div>
+                                  <div className="font-mono text-xs font-semibold text-text">
+                                    <div>{v.sku}</div>
+                                    {v.barcode && (
+                                      <div className="mt-0.5 text-[11px] font-normal text-muted">
+                                        Barcode: {v.barcode}
+                                      </div>
+                                    )}
+                                  </div>
                                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
                                     <Badge variant="forest">Size {v.size}</Badge>
                                     <span>{v.colour}</span>
@@ -887,6 +904,24 @@ export function ProductsPage() {
                 <input id="var-mrp" type="text" inputMode="decimal" value={mrp} onChange={(e) => setMrp(e.target.value)} className={INPUT_CLASS} />
               </FormField>
             </div>
+            <FormField
+              id="var-barcode"
+              label="Manufacturer barcode (optional)"
+              hint="Scan or enter EAN-13 / UPC-A box barcode"
+              error={fieldErrors.barcode}
+            >
+              <input
+                id="var-barcode"
+                type="text"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.preventDefault();
+                }}
+                placeholder="e.g. 8901234567890"
+                className={`${INPUT_CLASS} font-mono`}
+              />
+            </FormField>
             <div className="flex justify-end gap-2 border-t border-line pt-4">
               <Button type="button" variant="secondary" onClick={closeModal}>Cancel</Button>
               <Button type="submit" loading={busy}>Save variant</Button>

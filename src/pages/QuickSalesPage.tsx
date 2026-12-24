@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { AssociateBarcodeModal } from "../components/AssociateBarcodeModal";
 import { Button } from "../components/Button";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { Tabs } from "../components/Tabs";
@@ -19,10 +20,12 @@ import {
   TABLE_ROW_CLASS,
   TABLE_SHELL_CLASS,
 } from "../components/ui";
+import { isBarcodeScannerEnabled } from "../config/features";
 import { useAsync } from "../hooks/useAsync";
 import { useAuth } from "../modules/auth/AuthContext";
 import { ApiError, makeIdempotencyKey } from "../services/http";
 import { fetchStockBalances } from "../services/inventory";
+import { fetchVariants } from "../services/products";
 import {
   fetchSale,
   fetchSales,
@@ -83,9 +86,17 @@ export function QuickSalesPage() {
   const canReturn = can("sales.return");
   const canReverse = can("sales.reverse");
   const canValuation = can("valuation.view");
+  const canAssociateBarcode = can("products.manage");
+  const barcodeScannerEnabled = isBarcodeScannerEnabled();
 
   const [tab, setTab] = useState<ActiveTab>(canCreate ? "pos" : "history");
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [barcodeInput, setBarcodeInput] = useState("");
+  const [barcodeScanning, setBarcodeScanning] = useState(false);
+  const [barcodeFeedback, setBarcodeFeedback] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
+  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
+  const [associateBarcodeTarget, setAssociateBarcodeTarget] = useState<string | null>(null);
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   // Summary strip
   const summaryLoader = useCallback(
@@ -184,6 +195,81 @@ export function QuickSalesPage() {
         },
       ];
     });
+  }
+
+  async function processScannedBarcode(code: string) {
+    const balRes = await fetchStockBalances({ barcode: code });
+    if (balRes.results.length > 0) {
+      const bal = balRes.results[0];
+      if (bal.qty_on_hand <= 0) {
+        setBarcodeFeedback({
+          kind: "error",
+          text: `${bal.brand_name} ${bal.product_name} (Size ${bal.size} · ${bal.colour} · ${bal.sku}) is out of stock (0 pairs · Price ${formatINR(bal.default_price)}).`,
+        });
+        return;
+      }
+      const existing = cart.find((c) => c.balance.variant_id === bal.variant_id);
+      if (existing && existing.quantity >= bal.qty_on_hand) {
+        setBarcodeFeedback({
+          kind: "info",
+          text: `${bal.brand_name} ${bal.product_name} (Size ${bal.size} · ${formatINR(bal.default_price)}) is already at max available stock (${bal.qty_on_hand} pairs).`,
+        });
+        return;
+      }
+      addVariantToCart(bal);
+      const nextQty = (existing?.quantity ?? 0) + 1;
+      setBarcodeFeedback({
+        kind: "success",
+        text: `Added ${bal.brand_name} ${bal.product_name} (Size ${bal.size} · ${bal.colour}) · Price ${formatINR(bal.default_price)} · Stock ${bal.qty_on_hand} · Cart qty ${nextQty}.`,
+      });
+      return;
+    }
+
+    const varRes = await fetchVariants({ barcode: code });
+    if (varRes.results.length > 0) {
+      const v = varRes.results[0];
+      setBarcodeFeedback({
+        kind: "error",
+        text: `${v.brand_name} ${v.product_name} (Size ${v.size} · ${v.colour} · ${v.sku}) has no sellable stock recorded (Price ${formatINR(v.default_price)}).`,
+      });
+      return;
+    }
+
+    setUnknownBarcode(code);
+    setBarcodeFeedback({
+      kind: "info",
+      text: `Barcode "${code}" is unknown — not registered to any product variant.`,
+    });
+  }
+
+  async function handleBarcodeScan(e?: FormEvent) {
+    e?.preventDefault();
+    if (barcodeScanning) return;
+    const code = barcodeInput.trim();
+    if (!code) {
+      setUnknownBarcode(null);
+      setBarcodeFeedback({
+        kind: "info",
+        text: "Scanner input focused — scan with your USB/Bluetooth keyboard-wedge scanner or type a barcode and press Enter.",
+      });
+      barcodeInputRef.current?.focus();
+      return;
+    }
+    setBarcodeScanning(true);
+    setBarcodeFeedback(null);
+    setUnknownBarcode(null);
+    try {
+      await processScannedBarcode(code);
+      setBarcodeInput("");
+    } catch (err) {
+      setBarcodeFeedback({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not look up manufacturer barcode.",
+      });
+    } finally {
+      setBarcodeScanning(false);
+      barcodeInputRef.current?.focus();
+    }
   }
 
   function updateCartQty(variantId: string, delta: number) {
@@ -487,8 +573,54 @@ export function QuickSalesPage() {
         <div className="grid min-w-0 gap-4 xl:grid-cols-12">
           {/* Left: Product & size lookup */}
           <div className="min-w-0 space-y-3 xl:col-span-7">
-            <Card className="px-3 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <Card className="space-y-2.5 px-3 py-2.5">
+              {barcodeScannerEnabled && (
+                <>
+                  <form onSubmit={handleBarcodeScan} className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 flex-1 basis-52">
+                      <label htmlFor="pos-barcode-scan" className="sr-only">
+                        Scan manufacturer barcode
+                      </label>
+                      <input
+                        ref={barcodeInputRef}
+                        id="pos-barcode-scan"
+                        type="text"
+                        value={barcodeInput}
+                        onChange={(e) => setBarcodeInput(e.target.value)}
+                        placeholder="Scan USB/Bluetooth box barcode or type barcode and press Enter…"
+                        className={`${INPUT_CLASS} font-mono`}
+                      />
+                    </div>
+                    <Button type="submit" variant="secondary" size="sm" loading={barcodeScanning}>
+                      Lookup Barcode
+                    </Button>
+                  </form>
+
+                  {barcodeFeedback && (
+                    <Banner variant={barcodeFeedback.kind}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{barcodeFeedback.text}</span>
+                        {unknownBarcode && canAssociateBarcode && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setAssociateBarcodeTarget(unknownBarcode)}
+                          >
+                            Associate Barcode
+                          </Button>
+                        )}
+                      </div>
+                    </Banner>
+                  )}
+                </>
+              )}
+
+              <div
+                className={`flex flex-wrap items-center justify-between gap-3 ${
+                  barcodeScannerEnabled ? "border-t border-line/70 pt-2.5" : ""
+                }`}
+              >
                 <div className="min-w-0 flex-1 basis-52">
                   <label htmlFor="pos-stock-search" className="sr-only">
                     Search variant by model, brand, colour, SKU, or size
@@ -501,7 +633,11 @@ export function QuickSalesPage() {
                         setStockSearch(e.target.value);
                         setStockPage(1);
                       }}
-                      placeholder="Search model, brand, SKU, colour, or size…"
+                      placeholder={
+                        barcodeScannerEnabled
+                          ? "Manual search: model, brand, SKU, barcode, colour, or size…"
+                          : "Search model, brand, SKU, colour, or size…"
+                      }
                       className={INPUT_CLASS}
                     />
                   </div>
@@ -557,7 +693,12 @@ export function QuickSalesPage() {
                             <div className="font-medium text-text">
                               {item.brand_name} {item.product_name}
                             </div>
-                            <div className="font-mono text-[11px] text-muted">{item.sku}</div>
+                            <div className="font-mono text-[11px] text-muted">
+                              {item.sku}
+                              {barcodeScannerEnabled && item.barcode && (
+                                <span className="ml-1.5">· {item.barcode}</span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-2.5 py-2">
                             <Badge variant="forest">Size {item.size}</Badge>{" "}
@@ -1309,6 +1450,25 @@ export function QuickSalesPage() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {barcodeScannerEnabled && associateBarcodeTarget && (
+        <AssociateBarcodeModal
+          barcode={associateBarcodeTarget}
+          onClose={() => setAssociateBarcodeTarget(null)}
+          onAssociated={(variant) => {
+            const linked = variant.barcode || associateBarcodeTarget;
+            setAssociateBarcodeTarget(null);
+            setUnknownBarcode(null);
+            stock.reload();
+            void processScannedBarcode(linked).catch(() => {
+              setBarcodeFeedback({
+                kind: "success",
+                text: `Associated barcode "${linked}" with ${variant.brand_name} ${variant.product_name} (${variant.sku}).`,
+              });
+            });
+          }}
+        />
       )}
     </div>
   );
